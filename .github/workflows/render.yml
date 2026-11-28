@@ -80,7 +80,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ${{ runner.temp }}/tools
-          key: tools-linux-x64-6b83f6e698d3
+          key: tools-linux-x64-fa555e2c57d7
 
       - name: setup
         run: |
@@ -89,24 +89,30 @@ jobs:
           CPUS=$(nproc)
           TD="$RUNNER_TEMP/tools"
           B="$RUNNER_TEMP/bl/blender-${BLENDER_VERSION}-linux-x64/blender"
-          mkdir -p "$TD/deb" "$TD/py_site"
+          mkdir -p "$TD/deb" "$TD/py_site" "$TD/pip_cache"
           HAVE_DEB=0
           for _d in "$TD/deb"/*.deb; do [ -e "$_d" ] && HAVE_DEB=1; break; done
           if [ "$HAVE_DEB" = "1" ]; then
-            sudo dpkg -i -E --force-confold "$TD/deb"/*.deb >/dev/null 2>&1 || true
+            sudo dpkg -i -E --force-confold --force-depends "$TD/deb"/*.deb >/dev/null 2>&1 || true
             sudo dpkg --configure -a >/dev/null 2>&1 || true
+            sudo ldconfig >/dev/null 2>&1 || true
           fi
           export PYTHONPATH="$TD/py_site:${PYTHONPATH:-}"
-          if [ -f "$TD/.ready" ] && [ -x "$B" ] && command -v ffmpeg >/dev/null 2>&1 && python3 -c "import PIL" >/dev/null 2>&1 && "$B" --version >/dev/null 2>&1; then
+          if [ -f "$TD/ready" ] && [ -x "$B" ] && command -v ffmpeg >/dev/null 2>&1 && python3 -c "import PIL" >/dev/null 2>&1 && "$B" --version >/dev/null 2>&1; then
             echo "setup: cached"
           else
+            [ -f "$TD/ready" ] || echo "setup: files not ready"
+            [ -x "$B" ] || echo "setup: render files not ready"
+            command -v ffmpeg >/dev/null 2>&1 || echo "setup: packages not ready"
+            python3 -c "import PIL" >/dev/null 2>&1 || echo "setup: packages failed"
+            "$B" --version >/dev/null 2>&1 || echo "setup: render failed"
             echo "setup: kitchen not ready"
             mkdir -p "$TD/deb/partial"
             chmod 777 "$TD/deb" "$TD/deb/partial"
             sudo apt-get update -qq >/dev/null 2>&1 || true
             sudo apt-get install -y -qq -o Dir::Cache::archives="$TD/deb" -o APT::Keep-Downloaded-Packages=true ffmpeg xz-utils libgl1 libegl1 libx11-6 libxext6 libxi6 libxrender1 libxxf86vm1 libxfixes3 libxkbcommon0 libsm6 libice6 libglib2.0-0 fonts-dejavu-core >/dev/null 2>&1 || true
             rm -rf "$TD/deb/partial" "$TD/deb/lock"
-            python3 -m pip install --quiet --upgrade --break-system-packages --target "$TD/py_site" pillow >/dev/null 2>&1 || true
+            python3 -m pip install --quiet --upgrade --break-system-packages --cache-dir "$TD/pip_cache" --target "$TD/py_site" pillow >/dev/null 2>&1 || true
             if [ ! -x "$B" ]; then
               curl -fsSL "$BLENDER_URL" -o "$RUNNER_TEMP/b.tar.xz" >/dev/null 2>&1 || { echo "setup: download failed"; exit 1; }
               GOT=$(sha256sum "$RUNNER_TEMP/b.tar.xz" | cut -d' ' -f1)
@@ -120,7 +126,8 @@ jobs:
           "$B" --version >/dev/null 2>&1 || { echo "setup: render failed"; exit 1; }
           command -v ffmpeg >/dev/null 2>&1 || { echo "setup: failed"; exit 1; }
           python3 -c "import PIL" >/dev/null 2>&1 || { echo "setup: failed"; exit 1; }
-          touch "$TD/.ready"
+          touch "$TD/ready"
+          sudo chown -R "$(id -u):$(id -g)" "$TD" >/dev/null 2>&1 || true
           echo "BLENDER=$B" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$TD/py_site:${PYTHONPATH:-}" >> "$GITHUB_ENV"
           SETUP_SECS=$(( $(date +%s) - T0 ))
