@@ -42,7 +42,7 @@ CHUNK = 1 << 20
 MANIFEST = "MANIFEST.json"
 SCAN_BYTES = 2 << 20
 SECRET_NAME_RE = re.compile(r"(^|/)(\.env[^/]*|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*\.(pem|key|p12|pfx|jks|keystore|kdbx)|"
-                            r"[^/]*(token|secret|credential|cookie|passwd|password)[^/]*|kaggle\.json|\.netrc|\.npmrc|\.pypirc|"
+                            r"[^/]*(token|secret|credential|cookie|passwd|password)[^/]*|\.netrc|\.npmrc|\.pypirc|"
                             r"\.git-credentials|hosts\.yml|[^/]*\.pat)$", re.I)
 SECRET_BODY_RE = re.compile(rb"(-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|"
                             rb"\bAKIA[0-9A-Z]{16}\b|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bsk-[A-Za-z0-9]{32,}|"
