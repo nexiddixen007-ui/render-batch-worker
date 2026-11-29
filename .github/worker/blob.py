@@ -14,10 +14,17 @@ METHOD (the same on both sides)
   layout   MAGIC(4) | salt(16) | openssl stream | HMAC(32); the stream is cut into parts of at most part_bytes
   content  a tar whose first member is MANIFEST.json (sha256 + size of every file); unpack refuses absolute paths, '..',
            links, devices, extra or missing files and any hash that differs
+  names    (encrypt_inputs 29 Nov, owner order: the public repository never holds anything readable) uploaded parts carry
+           KEYED RANDOM names: part i of context C is HMAC(master, "name|" + C + "|" + i) as 24 hex characters, no extension;
+           only a holder of the key can tell which file is which part (seal-k / open-k). assert_sealed() refuses to let any
+           file that looks readable (a plaintext JSON/PNG/JPEG/MP4/GLB/WAV/tar/zip signature, plain text, a readable name or
+           a first part without the sealed header) leave this computer: there is no plaintext fall-back
 
 CLI (the key is read from the environment variable JOB_KEY; output is neutral: only a status word and counts)
   blob.py seal   CONTEXT FOLDER OUTPREFIX [PART_MB]     folder -> OUTPREFIX.p000, .p001 ...
   blob.py open   CONTEXT PARTSDIR PREFIX OUTFOLDER      parts -> verified folder
+  blob.py seal-k CONTEXT FOLDER OUTDIR [PART_MB]        folder -> OUTDIR/<keyed random name> per part (what the worker uploads)
+  blob.py open-k CONTEXT PARTSDIR OUTFOLDER             the keyed parts of CONTEXT (and nothing else) -> verified folder
   blob.py group  GROUPS.json INDEX                      prints the comma-separated items of group INDEX
   blob.py pins   JOBSPEC.json VERSION URL               exits 1 unless the spec names exactly this version and URL
   blob.py --selftest
@@ -89,6 +96,69 @@ def new_key_file(path) -> None:
     fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(secrets.token_bytes(32).hex() + "\n")
+
+
+# ------------------------------------------------------------------------------------------------ keyed names + readable guard
+NAME_HEX = 24
+NAME_RE = re.compile(r"[0-9a-f]{%d}" % NAME_HEX)
+PLAIN_MAGIC = ((0, b"\x89PNG"), (0, b"\xff\xd8\xff"), (4, b"ftyp"), (0, b"glTF"), (0, b"BLENDER"), (0, b"RIFF"),
+               (0, b"PK\x03\x04"), (0, b"v/1\x01"), (257, b"ustar"), (0, b"%PDF"), (0, b"OggS"), (0, b"fLaC"), (0, b"ID3"),
+               (0, b"\x1aE\xdf\xa3"), (0, b"GIF8"), (0, b"BM6"), (0, b"\x00\x00\x00\x0cjP"))
+
+
+def part_name(master: bytes, context: str, i: int) -> str:
+    """The keyed random file name of part i: says nothing about the content, the job or the order without the key."""
+    return _hmac(master, b"name|" + context.encode() + b"|" + str(int(i)).encode()).hex()[:NAME_HEX]
+
+
+def keyed_parts(master: bytes, context: str, folder) -> list[Path]:
+    """The parts of `context` in `folder`, in order ([] = none). Any other file in the folder refuses (unexpected_files)."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return []
+    out: list[Path] = []
+    while (folder / part_name(master, context, len(out))).is_file():
+        out.append(folder / part_name(master, context, len(out)))
+    if out and {p.name for p in folder.iterdir()} != {p.name for p in out}:
+        raise BlobError("unexpected_files")
+    return out
+
+
+def readable_kind(path) -> str | None:
+    """None when the file looks like ciphertext; else a neutral word (plaintext signature or plain text)."""
+    with open(path, "rb") as f:
+        head = f.read(4096)
+    for off, m in PLAIN_MAGIC:
+        if head[off:off + len(m)] == m:
+            return "plaintext_signature"
+    if len(head) >= 64:
+        try:
+            head.decode("utf-8")
+            return "plain_text"
+        except UnicodeDecodeError:
+            pass
+    elif head[:1] in (b"{", b"["):
+        return "plain_text"
+    return None
+
+
+def assert_sealed(paths) -> None:
+    """Refuses (BlobError readable_upload_refused) unless EVERY file is sealed ciphertext under a keyed random name and the
+    set starts with exactly one sealed header. Called right before anything is uploaded: there is no plaintext fall-back."""
+    paths = [Path(p) for p in paths]
+    if not paths:
+        raise BlobError("readable_upload_refused:no_parts")
+    heads = 0
+    for p in paths:
+        if not NAME_RE.fullmatch(p.name):
+            raise BlobError("readable_upload_refused:name")
+        with open(p, "rb") as f:
+            if f.read(len(MAGIC)) == MAGIC:
+                heads += 1
+        if readable_kind(p):
+            raise BlobError("readable_upload_refused:content")
+    if heads < 1:
+        raise BlobError("readable_upload_refused:not_sealed")
 
 
 # ------------------------------------------------------------------------------------------------ pack / unpack
@@ -199,8 +269,11 @@ def _openssl(mode: str, passphrase: str, stdin, stdout) -> subprocess.Popen:
         os.close(r)
 
 
-def seal_file(master: bytes, context: str, src: Path, out_prefix: Path, part_bytes: int = 512 << 20) -> list[Path]:
-    """Encrypts `src` and writes out_prefix.p000, .p001 ... Returns the part paths."""
+def seal_file(master: bytes, context: str, src: Path, out_prefix: Path, part_bytes: int = 512 << 20, keyed: bool = False) -> list[Path]:
+    """Encrypts `src` and writes out_prefix.p000, .p001 ... (keyed: out_prefix is a folder and the parts get keyed random
+    names, see part_name). Returns the part paths."""
+    if keyed:
+        Path(out_prefix).mkdir(parents=True, exist_ok=True)
     salt = secrets.token_bytes(16)
     ek, mk = _keys(master, context, salt)
     mac = hmac.new(mk, digestmod=hashlib.sha256)
@@ -212,7 +285,7 @@ def seal_file(master: bytes, context: str, src: Path, out_prefix: Path, part_byt
             if cur["f"] is None or cur["n"] >= part_bytes:
                 if cur["f"]:
                     cur["f"].close()
-                p = Path(f"{out_prefix}.p{len(parts):03d}")
+                p = (Path(out_prefix) / part_name(master, context, len(parts))) if keyed else Path(f"{out_prefix}.p{len(parts):03d}")
                 parts.append(p)
                 cur["f"], cur["n"] = open(p, "wb"), 0
             take = b[: part_bytes - cur["n"]]
@@ -244,7 +317,7 @@ def _stream(parts: list[Path]):
 
 def open_file(master: bytes, context: str, parts: list[Path], dest: Path) -> None:
     """Verifies the HMAC over all parts first, then decrypts to `dest`. Wrong key / changed byte / missing part -> BlobError."""
-    parts = sorted(parts)
+    parts = list(parts)          # in the order given (keyed names do not sort; every caller passes the parts in order)
     total = sum(p.stat().st_size for p in parts)
     if total < len(MAGIC) + 16 + 32:
         raise BlobError("too_short")
@@ -287,11 +360,11 @@ def open_file(master: bytes, context: str, parts: list[Path], dest: Path) -> Non
 
 
 def seal_folder(master: bytes, context: str, folder: Path, out_prefix: Path, part_bytes: int = 512 << 20,
-                scan: bool = True, extra: dict | None = None) -> dict:
+                scan: bool = True, extra: dict | None = None, keyed: bool = False) -> dict:
     with tempfile.TemporaryDirectory() as td:
         tar = Path(td) / "b.tar"
         man = pack(folder, tar, scan=scan, extra=extra)
-        parts = seal_file(master, context, tar, out_prefix, part_bytes)
+        parts = seal_file(master, context, tar, out_prefix, part_bytes, keyed=keyed)
         tar.unlink()
     return {"manifest": man, "parts": [p.name for p in parts], "part_sha256": {p.name: _sha(p) for p in parts}}
 
@@ -321,6 +394,21 @@ def main(argv: list[str]) -> int:
             if not parts:
                 raise BlobError("no_parts")
             m = open_folder(key_from_env(), ctx, parts, dest)
+            print(f"opened files {len(m['files'])}")
+            return 0
+        if cmd == "seal-k":
+            ctx, folder, outdir = argv[1], Path(argv[2]), Path(argv[3])
+            mb = int(argv[4]) if len(argv) > 4 else 512
+            r = seal_folder(key_from_env(), ctx, folder, outdir, mb << 20, scan=False, keyed=True)
+            print(f"sealed parts {len(r['parts'])} files {len(r['manifest']['files'])}")
+            return 0
+        if cmd == "open-k":
+            ctx, pdir, dest = argv[1], Path(argv[2]), Path(argv[3])
+            master = key_from_env()
+            parts = keyed_parts(master, ctx, pdir)
+            if not parts:
+                raise BlobError("no_parts")
+            m = open_folder(master, ctx, parts, dest)
             print(f"opened files {len(m['files'])}")
             return 0
         if cmd == "group":
@@ -458,6 +546,60 @@ def selftest() -> int:
             ok(False, "hash_mismatch_must_fail")
         except BlobError as e:
             ok(str(e) == "hash_mismatch", "manifest_hash_mismatch_fails")
+        # encrypt_inputs 29 Nov (must-fail): keyed random names, nothing readable in an upload, byte-identical round trip
+        real = td / "real"
+        (real / "sub").mkdir(parents=True)
+        files = {"spec.json": b'{"engine": "x", "plan": [1, 2, 3]}' * 50, "sub/frame.png": b"\x89PNG\r\n\x1a\n" + os.urandom(5000),
+                 "sub/clip.mp4": b"\x00\x00\x00\x18ftypmp42" + os.urandom(9000), "sub/model.glb": b"glTF" + os.urandom(3000),
+                 "notes.txt": b"plain words of the owner " * 40}
+        for rel, body in files.items():
+            (real / rel).write_bytes(body)
+        up = td / "up"
+        kinfo = seal_folder(master, "jx|in", real, up, part_bytes=4000, scan=False, keyed=True)
+        kparts = keyed_parts(master, "jx|in", up)
+        ok(len(kparts) >= 4 and [p.name for p in kparts] == kinfo["parts"] and all(NAME_RE.fullmatch(p.name) for p in kparts),
+           "keyed_random_names")
+        ok(not any(w in "".join(p.name for p in kparts) for w in ("spec", "png", "mp4", "glb", "jx", ".p0")), "names_reveal_nothing")
+        ok(part_name(master, "jx|in", 0) != part_name(master, "jy|in", 0) and part_name(master, "jx|in", 0) != part_name(other, "jx|in", 0),
+           "names_differ_per_job_and_key")
+        ok(all(readable_kind(p) is None for p in kparts), "no_plaintext_signature_in_any_part")
+        blob_all = b"".join(p.read_bytes() for p in kparts)
+        ok(not any(s in blob_all for s in (b"\x89PNG", b"ftypmp42", b"glTF", b'{"engine"', b"plain words", b"ustar", b"spec.json")),
+           "no_plaintext_bytes_or_names_anywhere_in_the_upload")
+        try:
+            assert_sealed(kparts)
+            ok(True, "sealed_upload_accepted")
+        except BlobError:
+            ok(False, "sealed_upload_accepted")
+        back = td / "back"
+        open_folder(master, "jx|in", kparts, back)
+        ok(all((back / rel).read_bytes() == body for rel, body in files.items()), "round_trip_byte_identical")
+        ok(keyed_parts(other, "jx|in", up) == [] and keyed_parts(master, "jz|in", up) == [], "parts_unfindable_without_the_key")
+        (up / "stray").write_bytes(b"x")
+        try:
+            keyed_parts(master, "jx|in", up)
+            ok(False, "stray_file_must_fail")
+        except BlobError as e:
+            ok(str(e) == "unexpected_files", "stray_file_refused")
+        (up / "stray").unlink()
+        # the readable guard must refuse every plaintext kind (must-fail), a readable name, and a set without the sealed header
+        for rel in files:
+            q = td / "plain" / ("%024x" % (abs(hash(rel)) % (16 ** 24)))
+            q.parent.mkdir(exist_ok=True)
+            q.write_bytes(files[rel])
+            try:
+                assert_sealed([kparts[0], q])
+                ok(False, f"readable_upload_must_be_refused_{rel}")
+            except BlobError as e:
+                ok(str(e).startswith("readable_upload_refused"), f"readable_upload_refused_{rel}")
+        named = td / "in.p000"
+        named.write_bytes(kparts[0].read_bytes())
+        for bad_set, why in (([named], "readable_name"), (kparts[1:2], "no_sealed_header"), ([], "empty")):
+            try:
+                assert_sealed(bad_set)
+                ok(False, f"must_refuse_{why}")
+            except BlobError:
+                pass
         # key file: mode 600 only
         kf = td / "k" / "job.key"
         new_key_file(kf)

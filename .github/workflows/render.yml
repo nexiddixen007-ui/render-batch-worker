@@ -136,7 +136,7 @@ jobs:
       - name: fetch
         env:
           GH_TOKEN: ${{ github.token }}
-          JOB_KEY: ${{ secrets.JOB_KEY }}
+          JOB_KEY: ${{ secrets.NYCERYX_RENDER_KEY }}
         run: |
           set +x
           W="$RUNNER_TEMP/w"
@@ -144,7 +144,7 @@ jobs:
           gh release download "$JOB" --repo "$GITHUB_REPOSITORY" --dir "$W/in" >/dev/null 2>&1 || { echo "fetch: failed"; exit 1; }
           N=$(find "$W/in" -type f | wc -l)
           if [ "$N" != "$PARTS" ]; then echo "fetch: part count mismatch"; exit 1; fi
-          python3 .github/worker/blob.py open "$JOB|in" "$W/in" in "$W/pkg" || exit 1
+          python3 .github/worker/blob.py open-k "$JOB|in" "$W/in" "$W/pkg" || exit 1
           python3 .github/worker/blob.py pins "$W/pkg/job_spec.json" "$BLENDER_VERSION" "$BLENDER_URL" || exit 1
           rm -rf "$W/in"
 
@@ -175,12 +175,12 @@ jobs:
 
       - name: seal
         env:
-          JOB_KEY: ${{ secrets.JOB_KEY }}
+          JOB_KEY: ${{ secrets.NYCERYX_RENDER_KEY }}
         run: |
           set +x
           W="$RUNNER_TEMP/w"
           mkdir -p "$W/up" "$W/out"
-          python3 .github/worker/blob.py seal "$JOB|out|$SHARD" "$W/out" "$W/up/r$SHARD" 1024 || exit 1
+          python3 .github/worker/blob.py seal-k "$JOB|out|$SHARD" "$W/out" "$W/up" 1024 || exit 1
 
       - name: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
