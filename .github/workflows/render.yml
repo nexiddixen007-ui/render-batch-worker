@@ -136,7 +136,7 @@ jobs:
       - name: fetch
         env:
           GH_TOKEN: ${{ github.token }}
-          JOB_KEY: ${{ secrets.NYCERYX_RENDER_KEY }}
+          JOB_KEY: ${{ secrets['NYCERYX_RENDER_KEY'] }}
         run: |
           set +x
           W="$RUNNER_TEMP/w"
@@ -175,7 +175,7 @@ jobs:
 
       - name: seal
         env:
-          JOB_KEY: ${{ secrets.NYCERYX_RENDER_KEY }}
+          JOB_KEY: ${{ secrets['NYCERYX_RENDER_KEY'] }}
         run: |
           set +x
           W="$RUNNER_TEMP/w"
