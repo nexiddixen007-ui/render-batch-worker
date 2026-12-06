@@ -153,15 +153,15 @@ jobs:
                   tp = pathlib.Path(td)
                   with zipfile.ZipFile(zp) as zf: zf.extractall(tp)
                   if layout == "flat_root":
-            dest.mkdir(parents=True, exist_ok=True)
-            for it in tp.iterdir():
-                (shutil.copytree if it.is_dir() else shutil.copy2)(it, dest / it.name)
+                      dest.mkdir(parents=True, exist_ok=True)
+                      for it in tp.iterdir():
+                          (shutil.copytree if it.is_dir() else shutil.copy2)(it, dest / it.name)
                   elif layout == "single_dir_rename":
-            ds = [p for p in tp.iterdir() if p.is_dir() and not p.name.startswith("__MACOSX")]
-            shutil.copytree(ds[0], dest)
+                      ds = [p for p in tp.iterdir() if p.is_dir() and not p.name.startswith("__MACOSX")]
+                      shutil.copytree(ds[0], dest)
                   else:
-            cand = tp / mod
-            shutil.copytree(cand if cand.is_dir() else [p for p in tp.iterdir() if p.is_dir()][0], dest)
+                      cand = tp / mod
+                      shutil.copytree(cand if cand.is_dir() else [p for p in tp.iterdir() if p.is_dir()][0], dest)
               ip = dest / "__init__.py"
               txt = ip.read_text(encoding="utf-8", errors="ignore")
               if "bl_info" not in txt:
