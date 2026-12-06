@@ -130,63 +130,63 @@ jobs:
           ADDON_SIG="ff1.6.2-cs_a59d9f91-uc3.0.2-rt6.0.1"
           if [ ! -f "$B_SCRIPTS/addons.sig" ] || [ "$(sed -n '1p' "$B_SCRIPTS/addons.sig" 2>/dev/null)" != "$ADDON_SIG" ]; then
             python3 - "$B_SCRIPTS" "$TD/addon_cache" <<'PYADDON' >/dev/null 2>&1 || { echo "setup: checksum mismatch"; exit 1; }
-import hashlib, os, pathlib, shutil, sys, tempfile, urllib.request, zipfile
-sdir, cdir = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-adir, stdir = sdir / "addons", sdir / "startup"
-adir.mkdir(parents=True, exist_ok=True); stdir.mkdir(parents=True, exist_ok=True); cdir.mkdir(parents=True, exist_ok=True)
-PINS = [
-    ("flexforge", "1.6.2", "flat_root", "https://github.com/PieroFra/FlexForge/releases/download/v1.6.2/flexforge-1.6.2.zip", "c48576cdc0a4e359f23ede7a9d16df4006a5afe115dadf1a49d62d2dd1f2931e"),
-    ("camera_shakify", "git-a59d9f91dd89", "single_dir_rename", "https://github.com/EatTheFuture/camera_shakify/archive/a59d9f91dd899dd5e8539dec1e7d5d2c69516920.zip", "1c72ab301de2dd88f367d192529438419294a65062ff07d8b3972756baefe1e5"),
-    ("ucupaint", "3.0.2", "subdir_named", "https://github.com/ucupumar/ucupaint/releases/download/3.0.2/ucupaint-no-auto-update-3.0.2.zip", "0f3d42b857c364a9d5559b9a3a9dc7b371cb11db9ef141ba3fabf957d9c68eb2"),
-    ("retarget", "6.0.1", "subdir_named", "https://github.com/KBSBAUDRICE/Retarget/releases/download/v6.0.1/retarget.zip", "5a78c78e7c81fe1743e764701460ac43a27e7fdf749e233cdf1fc0e42f774f67"),
-]
-for mod, ver, layout, url, want in PINS:
-    zp = cdir / f"{mod}-{ver}.zip"
-    if not zp.is_file():
-        req = urllib.request.Request(url, headers={"User-Agent": "blender-worker/1.0"})
-        zp.write_bytes(urllib.request.urlopen(req, timeout=90).read())
-    if hashlib.sha256(zp.read_bytes()).hexdigest().lower() != want:
-        raise SystemExit(2)
-    dest = adir / mod
-    if dest.exists(): shutil.rmtree(dest)
-    with tempfile.TemporaryDirectory() as td:
-        tp = pathlib.Path(td)
-        with zipfile.ZipFile(zp) as zf: zf.extractall(tp)
-        if layout == "flat_root":
+          import hashlib, os, pathlib, shutil, sys, tempfile, urllib.request, zipfile
+          sdir, cdir = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+          adir, stdir = sdir / "addons", sdir / "startup"
+          adir.mkdir(parents=True, exist_ok=True); stdir.mkdir(parents=True, exist_ok=True); cdir.mkdir(parents=True, exist_ok=True)
+          PINS = [
+              ("flexforge", "1.6.2", "flat_root", "https://github.com/PieroFra/FlexForge/releases/download/v1.6.2/flexforge-1.6.2.zip", "c48576cdc0a4e359f23ede7a9d16df4006a5afe115dadf1a49d62d2dd1f2931e"),
+              ("camera_shakify", "git-a59d9f91dd89", "single_dir_rename", "https://github.com/EatTheFuture/camera_shakify/archive/a59d9f91dd899dd5e8539dec1e7d5d2c69516920.zip", "1c72ab301de2dd88f367d192529438419294a65062ff07d8b3972756baefe1e5"),
+              ("ucupaint", "3.0.2", "subdir_named", "https://github.com/ucupumar/ucupaint/releases/download/3.0.2/ucupaint-no-auto-update-3.0.2.zip", "0f3d42b857c364a9d5559b9a3a9dc7b371cb11db9ef141ba3fabf957d9c68eb2"),
+              ("retarget", "6.0.1", "subdir_named", "https://github.com/KBSBAUDRICE/Retarget/releases/download/v6.0.1/retarget.zip", "5a78c78e7c81fe1743e764701460ac43a27e7fdf749e233cdf1fc0e42f774f67"),
+          ]
+          for mod, ver, layout, url, want in PINS:
+              zp = cdir / f"{mod}-{ver}.zip"
+              if not zp.is_file():
+                  req = urllib.request.Request(url, headers={"User-Agent": "blender-worker/1.0"})
+                  zp.write_bytes(urllib.request.urlopen(req, timeout=90).read())
+              if hashlib.sha256(zp.read_bytes()).hexdigest().lower() != want:
+                  raise SystemExit(2)
+              dest = adir / mod
+              if dest.exists(): shutil.rmtree(dest)
+              with tempfile.TemporaryDirectory() as td:
+                  tp = pathlib.Path(td)
+                  with zipfile.ZipFile(zp) as zf: zf.extractall(tp)
+                  if layout == "flat_root":
             dest.mkdir(parents=True, exist_ok=True)
             for it in tp.iterdir():
                 (shutil.copytree if it.is_dir() else shutil.copy2)(it, dest / it.name)
-        elif layout == "single_dir_rename":
+                  elif layout == "single_dir_rename":
             ds = [p for p in tp.iterdir() if p.is_dir() and not p.name.startswith("__MACOSX")]
             shutil.copytree(ds[0], dest)
-        else:
+                  else:
             cand = tp / mod
             shutil.copytree(cand if cand.is_dir() else [p for p in tp.iterdir() if p.is_dir()][0], dest)
-    ip = dest / "__init__.py"
-    txt = ip.read_text(encoding="utf-8", errors="ignore")
-    if "bl_info" not in txt:
-        ip.write_text(f"bl_info = {{'name': '{mod}', 'author': 'pinned', 'version': (1, 0, 0), 'blender': (5, 0, 0), 'category': 'Studio'}}\n" + txt, encoding="utf-8")
-(stdir / "nyx_blender_addons_startup.py").write_text(
-    "import addon_utils, os, sys\n"
-    "REQUIRED = ('rigify', 'flexforge', 'camera_shakify', 'ucupaint', 'retarget')\n"
-    "def ensure_addons_enabled():\n"
-    "    d = os.environ.get('NYX_BLENDER_ADDONS_DIR', '')\n"
-    "    if d and d not in sys.path: sys.path.insert(0, d)\n"
-    "    out = {}\n"
-    "    for m in REQUIRED:\n"
-    "        _, st = addon_utils.check(m)\n"
-    "        if not st:\n"
-    "            addon_utils.enable(m, default_set=True, persistent=True)\n"
-    "            _, st = addon_utils.check(m)\n"
-    "        out[m] = bool(st)\n"
-    "    return out\n"
-    "def register(): ensure_addons_enabled()\n"
-    "if __name__ == '__main__':\n"
-    "    r = ensure_addons_enabled()\n"
-    "    if not all(r.values()): raise SystemExit(2)\n",
-    encoding="utf-8",
-)
-PYADDON
+              ip = dest / "__init__.py"
+              txt = ip.read_text(encoding="utf-8", errors="ignore")
+              if "bl_info" not in txt:
+                  ip.write_text(f"bl_info = {{'name': '{mod}', 'author': 'pinned', 'version': (1, 0, 0), 'blender': (5, 0, 0), 'category': 'Studio'}}\n" + txt, encoding="utf-8")
+          (stdir / "nyx_blender_addons_startup.py").write_text(
+              "import addon_utils, os, sys\n"
+              "REQUIRED = ('rigify', 'flexforge', 'camera_shakify', 'ucupaint', 'retarget')\n"
+              "def ensure_addons_enabled():\n"
+              "    d = os.environ.get('NYX_BLENDER_ADDONS_DIR', '')\n"
+              "    if d and d not in sys.path: sys.path.insert(0, d)\n"
+              "    out = {}\n"
+              "    for m in REQUIRED:\n"
+              "        _, st = addon_utils.check(m)\n"
+              "        if not st:\n"
+              "            addon_utils.enable(m, default_set=True, persistent=True)\n"
+              "            _, st = addon_utils.check(m)\n"
+              "        out[m] = bool(st)\n"
+              "    return out\n"
+              "def register(): ensure_addons_enabled()\n"
+              "if __name__ == '__main__':\n"
+              "    r = ensure_addons_enabled()\n"
+              "    if not all(r.values()): raise SystemExit(2)\n",
+              encoding="utf-8",
+          )
+          PYADDON
             BLENDER_USER_SCRIPTS="$B_SCRIPTS" NYX_BLENDER_ADDONS_DIR="$B_SCRIPTS/addons" "$B" --background --python "$B_SCRIPTS/startup/nyx_blender_addons_startup.py" >/dev/null 2>&1 || { echo "setup: packages failed"; exit 1; }
             printf '%s\n' "$ADDON_SIG" > "$B_SCRIPTS/addons.sig"
             echo "setup: packages"
